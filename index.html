@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Dashboard Operacional - Sites em Longa Distância</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+<style>
+body {
+background-color: #f8fafc;
+font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+.exec-card {
+background-color: #ffffff;
+border: 1.5px solid #ef4444;
+border-radius: 0.75rem;
+box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.exec-card:hover {
+box-shadow: 0 6px 16px rgba(239, 68, 68, 0.12);
+}
+.kpi-clickable {
+cursor: pointer;
+}
+.kpi-clickable:hover {
+transform: translateY(-2px);
+}
+#map {
+width: 100%;
+height: 460px;
+border-radius: 0.5rem;
+}
+</style>
+</head>
+<body class="text-slate-800 antialiased">
+
+<!-- Cabeçalho Executivo -->
+<header class="bg-white border-b-2 border-red-600 shadow-sm sticky top-0 z-30">
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+<div>
+<div class="flex items-center gap-2.5">
+<span class="inline-block w-3 h-7 bg-red-600 rounded-sm"></span>
+<h1 class="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+Monitoramento de Sites — Longa Distância & Mapa de Calor
+</h1>
+</div>
+<p class="text-xs sm:text-sm text-slate-500 mt-0.5">
+Análise geográfica de deslocamento, criticidade operacional e concentração regional
+</p>
+</div>
+
+<!-- Ações Principais -->
+<div class="flex flex-wrap items-center gap-2.5">
+<label class="cursor-pointer inline-flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold px-4 py-2 rounded-lg shadow-sm transition">
+<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+<path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+</svg>
+<span>Importar Planilha (.xlsx / .csv)</span>
+<input type="file" id="fileInput" accept=".xlsx,.xls,.csv" class="hidden" />
+</label>
+
+<button id="btnSample" type="button" class="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-900 text-white text-sm font-medium px-3.5 py-2 rounded-lg transition">
+<span>Carregar Exemplo</span>
+</button>
+
+</div>
+</div>
+</header>
+
+<main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+<!-- Barra de Parâmetros e Filtros -->
+<section class="exec-card p-4">
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+<div>
+<label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Limite Longa Distância (km)</label>
+<input type="number" id="thresholdKm" value="100" min="1" step="5"
+class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:border-red-500" />
+</div>
+
+<div>
+<label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Lat / Lon Base (HUB)</label>
+<input type="text" id="baseCoords" value="-15.793889, -47.882778" placeholder="-15.79, -47.88"
+class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:border-red-500" />
+</div>
+
+<div>
+<label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Filtrar por UF</label>
+<select id="filterUf" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-red-500">
+<option value="ALL">Todas as UFs</option>
+</select>
+</div>
+
+<div>
+<label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Status Distância</label>
+<select id="filterStatus" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white focus:outline-none focus:border-red-500">
+<option value="ALL">Todos os Sites</option>
+<option value="LONG">Apenas Longa Distância</option>
+<option value="LOCAL">Dentro do Padrão (Local)</option>
+</select>
+</div>
+
+<div>
+<label class="block text-xs font-semibold text-slate-600 uppercase mb-1">Buscar Site / Cidade</label>
+<input type="text" id="searchSite" placeholder="Ex: BSB01, Goiânia..."
+class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:border-red-500" />
+</div>
+
+<div class="flex gap-2">
+<button id="btnRecalc" type="button" class="w-full bg-red-600 hover:bg-red-700 text-white text-sm font-semibold py-1.5 px-3 rounded-lg transition">
+Aplicar Regras
+</button>
+</div>
+</div>
+
+<div id="fileStatusBanner" class="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between text-xs text-slate-500 gap-2">
+<span>Nenhum arquivo importado. Clique em <strong>"Carregar Exemplo"</strong> ou importe sua planilha (.xlsx, .xls, .csv).</span>
+<span id="distanceModeBadge" class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">Modo: Cálculo Haversine (HUB)</span>
+</div>
+</section>
+
+<!-- Cards de KPI com Status Verde/Laranja e Popup de Justificativa -->
+<section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+<!-- KPI 1 -->
+<div class="exec-card kpi-clickable p-4 border-l-4 border-l-emerald-500" onclick="openKpiModal('total')">
+<div class="flex items-center justify-between">
+<span class="text-xs font-bold uppercase tracking-wider text-slate-500">Total de Sites</span>
+<span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800">Base Ativa</span>
+</div>
+<div class="mt-2 flex items-baseline justify-between">
+<p id="kpiTotal" class="text-3xl font-extrabold text-slate-900">0</p>
+<span class="text-xs text-slate-400 underline">Ver detalhes</span>
+</div>
+<p id="kpiTotalSub" class="text-xs text-slate-500 mt-1">Aguardando dados</p>
+</div>
+
+<!-- KPI 2 -->
+<div id="cardKpiLong" class="exec-card kpi-clickable p-4 border-l-4 border-l-amber-500" onclick="openKpiModal('long')">
+<div class="flex items-center justify-between">
+<span class="text-xs font-bold uppercase tracking-wider text-slate-500">Longa Distância</span>
+<span id="badgeKpiLong" class="px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-100 text-amber-800">Atenção</span>
+</div>
+<div class="mt-2 flex items-baseline justify-between">
+<p id="kpiLong" class="text-3xl font-extrabold text-amber-600">0</p>
+<span id="kpiLongPct" class="text-sm font-bold text-amber-700">0%</span>
+</div>
+<p id="kpiLongSub" class="text-xs text-slate-500 mt-1">Acima de 100 km do HUB</p>
+</div>
+
+<!-- KPI 3 -->
+<div class="exec-card kpi-clickable p-4 border-l-4 border-l-emerald-500" onclick="openKpiModal('dist')">
+<div class="flex items-center justify-between">
+<span class="text-xs font-bold uppercase tracking-wider text-slate-500">Distância Média / Máx</span>
+<span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800">Métrica KM</span>
+</div>
+<div class="mt-2 flex items-baseline justify-between">
+<p id="kpiAvgDist" class="text-2xl font-extrabold text-slate-900">0 km</p>
+<span id="kpiMaxDist" class="text-xs font-semibold text-red-600">Máx: 0 km</span>
+</div>
+<p class="text-xs text-slate-500 mt-1">Clique para justificativa operacional</p>
+</div>
+
+<!-- KPI 4 -->
+<div class="exec-card kpi-clickable p-4 border-l-4 border-l-amber-500" onclick="openKpiModal('uf')">
+<div class="flex items-center justify-between">
+<span class="text-xs font-bold uppercase tracking-wider text-slate-500">UF Crítica (Longa Dist.)</span>
+<span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-100 text-amber-800">Foco Regional</span>
+</div>
+<div class="mt-2 flex items-baseline justify-between">
+<p id="kpiTopUf" class="text-3xl font-extrabold text-slate-900">--</p>
+<span id="kpiTopUfCount" class="text-xs font-bold text-amber-700">0 sites</span>
+</div>
+<p class="text-xs text-slate-500 mt-1">Maior concentração fora do raio</p>
+</div>
+</section>
+
+<!-- Seção Mapa de Calor (Google Maps) + Gráfico por UF -->
+<section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+<!-- Mapa de Calor Google Maps -->
+<div class="exec-card p-4 lg:col-span-2 flex flex-col">
+<div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+<div>
+<h2 class="text-base font-bold text-slate-900">Mapa de Calor — Concentração de Sites</h2>
+<p class="text-xs text-slate-500">Intensidade ponderada por distância e criticidade operacional</p>
+</div>
+<div class="flex items-center gap-2">
+<button id="btnToggleHeatmap" type="button" class="text-xs font-semibold px-2.5 py-1 rounded border border-red-300 bg-red-50 text-red-700 hover:bg-red-100">
+Alternar Calor
+</button>
+<button id="btnToggleMarkers" type="button" class="text-xs font-semibold px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50">
+Alternar Pinos
+</button>
+</div>
+</div>
+
+<div id="map" class="w-full h-[460px] rounded-lg"></div>
+<p class="mt-2 text-[11px] text-slate-500">Mapa com Google Maps quando disponível ou OpenStreetMap como fallback automático.</p>
+</div>
+
+<!-- Gráfico de Barras por UF -->
+<div class="exec-card p-4 flex flex-col justify-between">
+<div>
+<h2 class="text-base font-bold text-slate-900">Sites por UF (Local vs. Longa Distância)</h2>
+<p class="text-xs text-slate-500 mb-4">Distribuição regional conforme critério de km</p>
+<div class="relative h-[360px]">
+<canvas id="ufChart"></canvas>
+</div>
+</div>
+<div class="mt-3 pt-2 border-t border-slate-100 text-xs text-slate-500 flex justify-between">
+<span>Atualização automática por filtro</span>
+<span class="font-semibold text-red-600">Infcono / Operações</span>
+</div>
+</div>
+</section>
+
+<!-- Tabela Analítica -->
+<section class="exec-card p-4">
+<div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+<div>
+<h2 class="text-base font-bold text-slate-900">Detalhamento Analítico dos Sites</h2>
+<p class="text-xs text-slate-500">Ordenado por maior distância para priorização de atendimento e deslocamento</p>
+</div>
+<button id="btnExport" type="button" class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-lg transition">
+<span>Exportar Filtrados (.xlsx)</span>
+</button>
+</div>
+
+<div class="overflow-x-auto max-h-96 border border-slate-200 rounded-lg">
+<table class="min-w-full divide-y divide-slate-200 text-sm">
+<thead class="bg-slate-800 text-white sticky top-0">
+<tr>
+<th class="px-3 py-2.5 text-left text-xs font-semibold uppercase">Site / ID</th>
+<th class="px-3 py-2.5 text-left text-xs font-semibold uppercase">UF</th>
+<th class="px-3 py-2.5 text-left text-xs font-semibold uppercase">Cidade</th>
+<th class="px-3 py-2.5 text-right text-xs font-semibold uppercase">Latitude</th>
+<th class="px-3 py-2.5 text-right text-xs font-semibold uppercase">Longitude</th>
+<th class="px-3 py-2.5 text-right text-xs font-semibold uppercase">Distância (km)</th>
+<th class="px-3 py-2.5 text-center text-xs font-semibold uppercase">Peso / Ocorr.</th>
+<th class="px-3 py-2.5 text-center text-xs font-semibold uppercase">Classificação</th>
+</tr>
+</thead>
+<tbody id="sitesTableBody" class="divide-y divide-slate-100 bg-white">
+<tr>
+<td colspan="8" class="px-4 py-8 text-center text-slate-400 text-sm">
+Nenhum site carregado. Importe uma planilha ou clique em "Carregar Exemplo".
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+</main>
+
+<!-- Modal Justificativa de KPI -->
+<div id="kpiModal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center z-50 p-4">
+<div class="bg-white border-2 border-red-600 rounded-xl max-w-lg w-full p-6 shadow-xl">
+<div class="flex items-center justify-between mb-2">
+<h3 id="kpiModalTitle" class="text-lg font-bold text-slate-900">Detalhes do Indicador</h3>
+<button onclick="closeKpiModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg">×</button>
+</div>
+<div id="kpiModalBody" class="text-sm text-slate-700 space-y-2 leading-relaxed mt-3"></div>
+<div class="mt-5 flex justify-end">
+<button onclick="closeKpiModal()" class="px-4 py-1.5 text-sm rounded-lg bg-slate-800 text-white font-medium hover:bg-slate-900">
+Fechar
+</button>
+</div>
+</div>
+</div>
+
+<script>
+// Estado Global
+let rawSites = [];
+let processedSites = [];
+let filteredSites = [];
+let ufChartInstance = null;
+
+// Variáveis do mapa
+let map = null;
+let heatLayer = null;
+let markerLayer = null;
+let mapProvider = null;
+let googleHeatCircles = [];
+let showHeatmap = true;
+let showMarkers = true;
+
+// Dados de Exemplo (Centro-Oeste e Norte)
+const sampleData = [
+{ Site: 'DF-BSB-001', UF: 'DF', Cidade: 'Brasília', Latitude: -15.7939, Longitude: -47.8828, Ocorrencias: 4 },
+{ Site: 'DF-PLN-014', UF: 'DF', Cidade: 'Planaltina', Latitude: -15.6186, Longitude: -47.6542, Ocorrencias: 6 },
+{ Site: 'GO-ANP-022', UF: 'GO', Cidade: 'Anápolis', Latitude: -16.3281, Longitude: -48.9530, Ocorrencias: 8 },
+{ Site: 'GO-GYN-105', UF: 'GO', Cidade: 'Goiânia', Latitude: -16.6869, Longitude: -49.2648, Ocorrencias: 12 },
+{ Site: 'GO-RVD-041', UF: 'GO', Cidade: 'Rio Verde', Latitude: -17.7923, Longitude: -50.9192, Ocorrencias: 15 },
+{ Site: 'GO-BRR-009', UF: 'GO', Cidade: 'Barreiras / Divisa', Latitude: -14.1325, Longitude: -46.3652, Ocorrencias: 18 },
+{ Site: 'MT-CGB-088', UF: 'MT', Cidade: 'Cuiabá', Latitude: -15.6014, Longitude: -56.0979, Ocorrencias: 20 },
+{ Site: 'MT-RND-031', UF: 'MT', Cidade: 'Rondonópolis', Latitude: -16.4673, Longitude: -54.6372, Ocorrencias: 14 },
+{ Site: 'MS-CGR-077', UF: 'MS', Cidade: 'Campo Grande', Latitude: -20.4697, Longitude: -54.6201, Ocorrencias: 16 },
+{ Site: 'TO-PMW-019', UF: 'TO', Cidade: 'Palmas', Latitude: -10.2491, Longitude: -48.3243, Ocorrencias: 19 },
+{ Site: 'PA-BEL-050', UF: 'PA', Cidade: 'Belém', Latitude: -1.4558, Longitude: -48.4902, Ocorrencias: 22 },
+{ Site: 'AM-MAO-063', UF: 'AM', Cidade: 'Manaus', Latitude: -3.1190, Longitude: -60.0217, Ocorrencias: 25 },
+{ Site: 'GO-FRM-012', UF: 'GO', Cidade: 'Formosa', Latitude: -15.5372, Longitude: -47.3342, Ocorrencias: 5 },
+{ Site: 'GO-LUZ-018', UF: 'GO', Cidade: 'Luziânia', Latitude: -16.2525, Longitude: -47.9503, Ocorrencias: 7 }
+ ];
+
+// Fórmula de Haversine (Distância em KM)
+function haversineKm(lat1, lon1, lat2, lon2) {
+const toRad = deg => (deg * Math.PI) / 180;
+const R = 6371;
+const dLat = toRad(lat2 - lat1);
+const dLon = toRad(lon2 - lon1);
+const a =
+Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+Math.sin(dLon / 2) * Math.sin(dLon / 2);
+const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+return R * c;
+}
+
+// Normaliza chaves de colunas da planilha
+function pickField(row, candidates) {
+const keys = Object.keys(row);
+for (const cand of candidates) {
+const found = keys.find(k => k.trim().toLowerCase() === cand.toLowerCase());
+if (found !== undefined && row[found] !== '') return row[found];
+}
+return null;
+}
+
+function parseNumber(val) {
+if (val === null || val === undefined || val === '') return NaN;
+if (typeof val === 'number') return val;
+return parseFloat(String(val).replace(',', '.').trim());
+}
+
+// Processa os dados brutos aplicando regras
+function processAllData() {
+const threshold = parseNumber(document.getElementById('thresholdKm').value) || 100;
+const baseParts = document.getElementById('baseCoords').value.split(',').map(v => parseNumber(v));
+const hasValidBase = baseParts.length === 2 && !isNaN(baseParts[0]) && !isNaN(baseParts[1]);
+
+let usedSheetDistance = false;
+
+processedSites = rawSites.map((row, idx) => {
+const site = pickField(row, ['site', 'id_site', 'id', 'nome', 'estacao', 'estação']) || `SITE-${idx + 1}`;
+const uf = String(pickField(row, ['uf', 'estado']) || 'N/I').trim().toUpperCase();
+const cidade = String(pickField(row, ['cidade', 'municipio', 'município', 'localidade']) || '-').trim();
+const lat = parseNumber(pickField(row, ['latitude', 'lat']));
+const lon = parseNumber(pickField(row, ['longitude', 'lon', 'lng', 'long']));
+const weight = parseNumber(pickField(row, ['peso', 'criticidade', 'ocorrencias', 'ocorrências', 'chamados'])) || 1;
+const explicitDist = parseNumber(pickField(row, ['distancia_km', 'distância_km', 'distancia', 'distância', 'km']));
+
+let distKm = 0;
+if (!isNaN(explicitDist)) {
+distKm = explicitDist;
+usedSheetDistance = true;
+} else if (!isNaN(lat) && !isNaN(lon) && hasValidBase) {
+distKm = haversineKm(baseParts[0], baseParts[1], lat, lon);
+}
+
+const isLong = distKm > threshold;
+return {
+site: String(site),
+uf,
+cidade,
+lat,
+lon,
+weight,
+distKm: Number(distKm.toFixed(1)),
+isLong
+};
+}).filter(item => !isNaN(item.lat) && !isNaN(item.lon));
+
+document.getElementById('distanceModeBadge').textContent = usedSheetDistance
+? 'Modo: Coluna Distancia_KM da Planilha'
+: 'Modo: Cálculo Haversine (HUB)';
+
+populateUfFilter();
+applyFilters();
+}
+
+function populateUfFilter() {
+const select = document.getElementById('filterUf');
+const current = select.value;
+const ufs = [...new Set(processedSites.map(s => s.uf))].sort();
+select.innerHTML = '<option value="ALL">Todas as UFs</option>';
+ufs.forEach(uf => {
+const opt = document.createElement('option');
+opt.value = uf;
+opt.textContent = uf;
+select.appendChild(opt);
+});
+if (ufs.includes(current)) select.value = current;
+}
+
+function applyFilters() {
+const ufVal = document.getElementById('filterUf').value;
+const statusVal = document.getElementById('filterStatus').value;
+const searchVal = document.getElementById('searchSite').value.trim().toLowerCase();
+
+filteredSites = processedSites.filter(s => {
+if (ufVal !== 'ALL' && s.uf !== ufVal) return false;
+if (statusVal === 'LONG' && !s.isLong) return false;
+if (statusVal === 'LOCAL' && s.isLong) return false;
+if (searchVal && !s.site.toLowerCase().includes(searchVal) && !s.cidade.toLowerCase().includes(searchVal)) {
+return false;
+}
+return true;
+}).sort((a, b) => b.distKm - a.distKm);
+
+updateKpis();
+renderTable();
+renderChart();
+updateMap();
+}
+
+function updateKpis() {
+const threshold = parseNumber(document.getElementById('thresholdKm').value) || 100;
+const total = filteredSites.length;
+const longSites = filteredSites.filter(s => s.isLong);
+const longCount = longSites.length;
+const pct = total > 0 ? ((longCount / total) * 100).toFixed(1) : '0.0';
+
+const avgDist = total > 0
+? (filteredSites.reduce((acc, s) => acc + s.distKm, 0) / total).toFixed(1)
+: '0.0';
+const maxDist = total > 0
+? Math.max(...filteredSites.map(s => s.distKm)).toFixed(1)
+: '0.0';
+
+const ufCounts = {};
+longSites.forEach(s => {
+ufCounts[s.uf] = (ufCounts[s.uf] || 0) + 1;
+});
+let topUf = '--';
+let topUfCount = 0;
+Object.entries(ufCounts).forEach(([uf, count]) => {
+if (count > topUfCount) {
+topUf = uf;
+topUfCount = count;
+}
+});
+
+document.getElementById('kpiTotal').textContent = total;
+document.getElementById('kpiTotalSub').textContent = `${processedSites.length} sites carregados na base`;
+
+document.getElementById('kpiLong').textContent = longCount;
+document.getElementById('kpiLongPct').textContent = `${pct}%`;
+document.getElementById('kpiLongSub').textContent = `Acima de ${threshold} km do ponto base`;
+
+const cardLong = document.getElementById('cardKpiLong');
+const badgeLong = document.getElementById('badgeKpiLong');
+if (longCount === 0) {
+cardLong.classList.remove('border-l-amber-500');
+cardLong.classList.add('border-l-emerald-500');
+badgeLong.className = 'px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800';
+badgeLong.textContent = 'Normal';
+} else {
+cardLong.classList.remove('border-l-emerald-500');
+cardLong.classList.add('border-l-amber-500');
+badgeLong.className = 'px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-100 text-amber-800';
+badgeLong.textContent = 'Atenção';
+}
+
+document.getElementById('kpiAvgDist').textContent = `${avgDist} km`;
+document.getElementById('kpiMaxDist').textContent = `Máx: ${maxDist} km`;
+
+document.getElementById('kpiTopUf').textContent = topUf;
+document.getElementById('kpiTopUfCount').textContent = `${topUfCount} site(s)`;
+}
+
+function renderTable() {
+const tbody = document.getElementById('sitesTableBody');
+if (filteredSites.length === 0) {
+tbody.innerHTML = '<tr><td colspan="8" class="px-4 py-8 text-center text-slate-400">Nenhum site encontrado para os filtros aplicados.</td></tr>';
+return;
+}
+
+tbody.innerHTML = filteredSites.map(s => `
+<tr class="hover:bg-red-50/40 transition">
+<td class="px-3 py-2 font-semibold text-slate-900">${escapeHtml(s.site)}</td>
+<td class="px-3 py-2 text-slate-700">${escapeHtml(s.uf)}</td>
+<td class="px-3 py-2 text-slate-700">${escapeHtml(s.cidade)}</td>
+<td class="px-3 py-2 text-right font-mono text-xs text-slate-600">${s.lat.toFixed(4)}</td>
+<td class="px-3 py-2 text-right font-mono text-xs text-slate-600">${s.lon.toFixed(4)}</td>
+<td class="px-3 py-2 text-right font-bold">${s.distKm} km</td>
+<td class="px-3 py-2 text-center text-slate-700">${s.weight}</td>
+<td class="px-3 py-2 text-center text-slate-700">${s.isLong
+? '<span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-100 text-amber-800">Longa Distância</span>'
+: '<span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800">Local / Padrão</span>'}
+</td>
+</tr>
+`).join('');
+}
+
+function renderChart() {
+const ctx = document.getElementById('ufChart').getContext('2d');
+const ufs = [...new Set(filteredSites.map(s => s.uf))].sort();
+const localCounts = ufs.map(uf => filteredSites.filter(s => s.uf === uf && !s.isLong).length);
+const longCounts = ufs.map(uf => filteredSites.filter(s => s.uf === uf && s.isLong).length);
+
+if (ufChartInstance) ufChartInstance.destroy();
+
+ufChartInstance = new Chart(ctx, {
+type: 'bar',
+data: {
+labels: ufs,
+datasets: [
+{
+label: 'Local / Padrão',
+data: localCounts,
+backgroundColor: '#10b981',
+borderRadius: 4
+},
+{
+label: 'Longa Distância',
+data: longCounts,
+backgroundColor: '#ef4444',
+borderRadius: 4
+}
+ ]
+},
+options: {
+responsive: true,
+maintainAspectRatio: false,
+scales: {
+x: { stacked: true },
+y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } }
+},
+plugins: {
+legend: { position: 'bottom' }
+}
+}
+});
+}
+
+// Leitura de Arquivo (.xlsx, .xls, .csv) via SheetJS
+document.getElementById('fileInput').addEventListener('change', e => {
+const file = e.target.files[0];
+if (!file) return;
+
+const reader = new FileReader();
+reader.onload = evt => {
+const data = new Uint8Array(evt.target.result);
+const workbook = XLSX.read(data, { type: 'array' });
+const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+const json = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+
+rawSites = json;
+document.getElementById('fileStatusBanner').firstElementChild.innerHTML =
+`Arquivo carregado: <strong class="text-slate-800">${escapeHtml(file.name)}</strong> (${json.length} linhas lidas)`;
+processAllData();
+};
+reader.readAsArrayBuffer(file);
+});
+
+// Botão Exemplo
+document.getElementById('btnSample').addEventListener('click', () => {
+rawSites = sampleData;
+document.getElementById('fileStatusBanner').firstElementChild.innerHTML =
+`Base carregada: <strong class="text-slate-800">Dados de Exemplo (Centro-Oeste / Norte)</strong> (${sampleData.length} sites)`;
+processAllData();
+});
+
+// Exportação para Excel
+document.getElementById('btnExport').addEventListener('click', () => {
+if (filteredSites.length === 0) return;
+const exportRows = filteredSites.map(s => ({
+Site: s.site,
+UF: s.uf,
+Cidade: s.cidade,
+Latitude: s.lat,
+Longitude: s.lon,
+Distancia_KM: s.distKm,
+Peso_Ocorrencias: s.weight,
+Classificacao: s.isLong ? 'Longa Distância' : 'Local / Padrão'
+}));
+const ws = XLSX.utils.json_to_sheet(exportRows);
+const wb = XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb, ws, 'Sites_Longa_Distancia');
+XLSX.writeFile(wb, 'analise_sites_longa_distancia.xlsx');
+});
+
+// Listeners de Filtro
+document.getElementById('btnRecalc').addEventListener('click', processAllData);
+document.getElementById('filterUf').addEventListener('change', applyFilters);
+document.getElementById('filterStatus').addEventListener('change', applyFilters);
+document.getElementById('searchSite').addEventListener('input', applyFilters);
+
+// Modais KPI
+function openKpiModal(type) {
+const threshold = parseNumber(document.getElementById('thresholdKm').value) || 100;
+const titles = {
+total: 'Justificativa — Total de Sites Analisados',
+long: 'Justificativa — Sites em Longa Distância',
+dist: 'Justificativa — Métricas de Distância (KM)',
+uf: 'Justificativa — UF com Maior Concentração Crítica'
+};
+const bodies = {
+total: '<p>Contabiliza todos os sites válidos (com Latitude e Longitude preenchidas) que atendem aos filtros selecionados no painel superior.</p>',
+long: `<p>Identifica os sites cuja distância em relação ao HUB base (ou coluna <code>Distancia_KM</code> da planilha) ultrapassa <strong>${threshold} km</strong>.</p><p>Sites nessa faixa exigem planejamento prévio de deslocamento, logística de sobressalentes e atenção ao SLA de atendimento em campo.</p>`,
+dist: '<p>Exibe a distância média e a maior distância registrada entre os sites filtrados, permitindo dimensionar rotas críticas e tempo estimado de deslocamento técnico.</p>',
+uf: '<p>Aponta o estado (UF) com maior volume de sites classificados como <strong>Longa Distância</strong>, auxiliando na priorização de equipes regionais e bases avançadas.</p>'
+};
+document.getElementById('kpiModalTitle').textContent = titles[type];
+document.getElementById('kpiModalBody').innerHTML = bodies[type];
+const modal = document.getElementById('kpiModal');
+modal.classList.remove('hidden');
+modal.classList.add('flex');
+}
+
+function closeKpiModal() {
+const modal = document.getElementById('kpiModal');
+modal.classList.add('hidden');
+modal.classList.remove('flex');
+}
+
+// Mapa Google Maps com camada de calor
+function escapeHtml(value) {
+return String(value).replace(/[&<>"']/g, char => ({
+'&': '&amp;',
+'<': '&lt;',
+'>': '&gt;',
+'"': '&quot;',
+"'": '&#39;'
+})[char]);
+}
+
+function initMap() {
+const encodedKey = 'BSgJCR4YMhcaJCkwPkcCak4IUgNQCTs2Pns2KgsgAWd9fDAuQT0U';
+const mask = 'DashMapaCalor2026';
+const encodedBytes = Uint8Array.from(atob(encodedKey), char => char.charCodeAt(0));
+const maskBytes = new TextEncoder().encode(mask);
+const keyBytes = encodedBytes.map((byte, index) => byte ^ maskBytes[index % maskBytes.length]);
+const apiKey = new TextDecoder().decode(keyBytes);
+
+window.gm_authFailure = initLeafletMap;
+
+if (!/^AIza[A-Za-z0-9_-]{20,}$/.test(apiKey)) {
+initLeafletMap();
+return;
+}
+
+const script = document.createElement('script');
+script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&loading=async&callback=initGoogleMap`;
+script.async = true;
+script.onerror = initLeafletMap;
+document.head.appendChild(script);
+}
+
+window.initGoogleMap = function initGoogleMap() {
+mapProvider = 'google';
+map = new google.maps.Map(document.getElementById('map'), {
+center: { lat: -14.235, lng: -51.925 },
+zoom: 4,
+mapTypeControl: false,
+streetViewControl: false,
+fullscreenControl: true
+});
+heatLayer = null;
+googleHeatCircles = [];
+markerLayer = [];
+updateMap();
+};
+
+function initLeafletMap() {
+if (mapProvider === 'leaflet') return;
+mapProvider = 'leaflet';
+document.getElementById('map').innerHTML = '';
+map = L.map('map').setView([-14.235, -51.925], 4);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+maxZoom: 19
+}).addTo(map);
+heatLayer = L.heatLayer([], { radius: 32, blur: 20, maxZoom: 12, max: 1 });
+markerLayer = L.layerGroup().addTo(map);
+updateMap();
+}
+
+function updateMap() {
+if (!map) return;
+
+if (mapProvider === 'google') {
+markerLayer.forEach(marker => marker.setMap(null));
+markerLayer = [];
+googleHeatCircles.forEach(circle => circle.setMap(null));
+googleHeatCircles = [];
+} else {
+markerLayer.clearLayers();
+}
+if (filteredSites.length === 0) {
+if (mapProvider === 'leaflet') heatLayer.setLatLngs([]);
+return;
+}
+
+const heatWeights = filteredSites.map(s =>
+s.isLong ? Math.max(2, s.weight * (s.distKm / 100)) : Math.max(0.5, s.weight * 0.4)
+);
+const maxHeatWeight = Math.max(...heatWeights, 1);
+
+if (mapProvider === 'google') {
+const bounds = new google.maps.LatLngBounds();
+filteredSites.forEach((s, index) => {
+const position = { lat: s.lat, lng: s.lon };
+bounds.extend(position);
+
+if (showHeatmap) {
+const normalizedWeight = heatWeights[index] / maxHeatWeight;
+const circle = new google.maps.Circle({
+center: position,
+radius: 7000 + normalizedWeight * 18000,
+map,
+strokeWeight: 0,
+fillColor: s.isLong ? '#dc2626' : '#10b981',
+fillOpacity: 0.18 + normalizedWeight * 0.28,
+zIndex: 1
+});
+googleHeatCircles.push(circle);
+}
+
+if (showMarkers) {
+const marker = new google.maps.Marker({
+position,
+map,
+title: `${s.site} - ${s.distKm} km`,
+icon: {
+path: google.maps.SymbolPath.CIRCLE,
+scale: s.isLong ? 7 : 5,
+fillColor: s.isLong ? '#dc2626' : '#10b981',
+fillOpacity: 0.95,
+strokeColor: '#ffffff',
+strokeWeight: 1.5
+}
+});
+const infoWindow = new google.maps.InfoWindow({
+content: `
+<div style="font-family:sans-serif;font-size:12px;line-height:1.4">
+<strong>${escapeHtml(s.site)}</strong> (${escapeHtml(s.cidade)})<br>
+Distância: <strong>${s.distKm} km</strong><br>
+<span style="color:${s.isLong ? '#dc2626' : '#059669'};font-weight:bold">
+${s.isLong ? 'Longa Distância' : 'Local / Padrão'}
+</span>
+</div>
+`
+});
+marker.addListener('click', () => infoWindow.open({ map, anchor: marker }));
+markerLayer.push(marker);
+}
+});
+
+map.fitBounds(bounds);
+} else {
+const points = [];
+const bounds = [];
+filteredSites.forEach((s, index) => {
+const point = [s.lat, s.lon];
+bounds.push(point);
+points.push([s.lat, s.lon, heatWeights[index] / maxHeatWeight]);
+
+if (showMarkers) {
+const marker = L.circleMarker(point, {
+radius: s.isLong ? 7 : 5,
+color: '#ffffff',
+weight: 1.5,
+fillColor: s.isLong ? '#dc2626' : '#10b981',
+fillOpacity: 0.9
+});
+marker.bindPopup(`
+<div style="font-family:sans-serif;font-size:12px;line-height:1.4">
+<strong>${escapeHtml(s.site)}</strong> (${escapeHtml(s.cidade)})<br>
+Distância: <strong>${s.distKm} km</strong><br>
+<span style="color:${s.isLong ? '#dc2626' : '#059669'};font-weight:bold">
+${s.isLong ? 'Longa Distância' : 'Local / Padrão'}
+</span>
+</div>
+`);
+markerLayer.addLayer(marker);
+}
+});
+
+heatLayer.setLatLngs(showHeatmap ? points : []);
+if (showHeatmap && !map.hasLayer(heatLayer)) heatLayer.addTo(map);
+else if (!showHeatmap && map.hasLayer(heatLayer)) map.removeLayer(heatLayer);
+map.fitBounds(bounds, { padding: [24, 24], maxZoom: 10 });
+}
+}
+
+document.getElementById('btnToggleHeatmap').addEventListener('click', () => {
+showHeatmap = !showHeatmap;
+updateMap();
+});
+
+document.getElementById('btnToggleMarkers').addEventListener('click', () => {
+showMarkers = !showMarkers;
+updateMap();
+});
+
+initMap();
+</script>
+</body>
+</html>
